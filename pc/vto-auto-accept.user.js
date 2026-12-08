@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VTO Auto Accept
 // @namespace    martin.vto
-// @version      4.76
+// @version      4.77
 // @updateURL    https://raw.githubusercontent.com/nauht0205/my-scripts/main/pc/vto-auto-accept.user.js
 // @downloadURL  https://raw.githubusercontent.com/nauht0205/my-scripts/main/pc/vto-auto-accept.user.js
 // @description  (PC) Watches A to Z VTO in the background, accepts open VTO directly one at a time, night shift (8:30 PM-12:30 AM) first, then soonest date (fast checks, extra-fast :59:59-:00:05 and a :59:50 refresh for the 8 AM-2 PM :00 drops, reads the page's own list), never clicks to accept, alias auto sign-in, log out button, clear status box
@@ -406,7 +406,6 @@
     desc = String(desc || 'VTO (details not found)').replace(/\s*\[[^\]]*\]\s*$/, '');
     bump('lost');
     setLast('lost', 'MISSED: ' + desc);
-    logAction('X MISSED: ' + desc);
     const m = ls.get('vtoMisses', []);
     m.push(new Date().toLocaleString() + ' ' + desc + '\n  how: ' + how + (detail ? '\n  Amazon: ' + String(detail).replace(/\s+/g, ' ').slice(0, 1500) : ''));
     while (m.length > 30) m.shift();
@@ -1001,10 +1000,10 @@
     const txt = e.k === 'open' ? 'launcher opened'
       : e.k === 'close' ? 'launcher closed' + (e.ran ? ' - ran ' + gapText(e.ran / 60000) : '')
       // 4.49: Martin's wording: "Amazon signed you out", "you signed out inside A to Z", "you clicked log out", "you signed in"
-      : e.k === 'out' ? (e.why === 'manual' ? 'you signed out inside A to Z' : e.why === 'reset' ? 'you clicked log out' : 'session ended') + (e.after ? ' (' + gapText(e.after / 60000) + ')' : '')
-      : (e.how === 'auto' ? 'auto signed-in' : 'you signed in') + ' (' + e.secs + 's)';
-    // 4.64: session ended = pink like launcher closed; Auto = teal like launcher opened
-    const c = e.k === 'open' ? C_MINT : e.k === 'close' ? C_BAD : e.k === 'out' ? (e.why === 'manual' || e.why === 'reset' ? C_PURPLE : C_BAD) : e.how === 'auto' ? C_MINT : C_CYAN;
+      : e.k === 'out' ? (e.why === 'reset' ? 'you clicked log out' : 'session ended') + (e.after ? ' (' + gapText(e.after / 60000) + ')' : '')
+      : 'signed in (' + e.secs + 's)';
+    // 4.64: session ended = pink like launcher closed; 4.77: one "signed in" line (no auto/manual split)
+    const c = e.k === 'open' ? C_MINT : e.k === 'close' ? C_BAD : e.k === 'out' ? (e.why === 'reset' ? C_PURPLE : C_BAD) : C_CYAN;
     return { fix: true, parts: [{ t: '  ' + sessWhen(e.t) + '  ', c: C_TIME }, { t: txt, c: c }] };
   }
 
@@ -1204,7 +1203,6 @@
       if (Array.from(inFlight).some(function (x) { return now - (inFlightAt[x] || 0) < ONE_AT_A_TIME_WAIT || lastBusyAt > (inFlightAt[x] || 0); })) break;
       if (isRetry && times.length >= MAX_DIRECT_HOUR) {
         // retry budget used up: retries pause; a new VTO further down can still go directly
-        if (now - limitLoggedAt > 60000) { limitLoggedAt = now; logAction('!! retry limit reached (' + MAX_DIRECT_HOUR + '/h) - retries paused, new VTOs still go'); }
         continue;
       }
       if (isRetry) times.push(now);
@@ -1238,7 +1236,7 @@
       if (res.status === 401 || res.status === 403) {
         setD(id, { res: 'rejected' });
         signedOut('accept HTTP ' + res.status);
-        logAction('!! accept failed - not logged in (HTTP ' + res.status + ')');
+        addError('accept failed', 'not logged in (HTTP ' + res.status + ')', '');
         return;
       }
       const text = await res.text();
@@ -1280,7 +1278,6 @@
           addAccepted(desc, 'direct');
           addResult('ok', desc, 'direct (already yours)', t0);   // 4.56: send -> answer
           setLast('ok', 'ACCEPTED (direct) ' + desc);
-          logAction('OK ACCEPTED (Amazon says already yours, SMS-2000, ' + ms + 'ms): ' + desc);
           document.title = 'VTO ACCEPTED';
           soundWin();
           return;
@@ -1288,7 +1285,6 @@
         if (full && prevSt && prevSt.res === 'full' && !prevSt.closedSeen) {
           // still full (Amazon's list has not caught up yet): already counted as lost once - no new lost / MISSED
           setD(id, { res: 'full', desc: desc, final: true });
-          logAction('still full (' + ms + 'ms): ' + desc);
         } else if (full) {
           setD(id, { res: 'full', desc: desc, final: true });
           missed(desc, 'Amazon answered the direct accept with ' + (code === 'SMS-2002' ? '"expired" (SMS-2002' : code === 'SMS-2001' ? '"full" (SMS-2001' : '"full" (') + (code === 'SMS-2001' || code === 'SMS-2002' ? ', ' : '') + ms + 'ms)', text);
@@ -1296,14 +1292,10 @@
           // Amazon is still busy with another accept: not a real try, retry quickly one at a time
           lastBusyAt = Date.now();
           setD(id, { res: 'rejected', n: prevN, b: (prevB || 0) + 1, busy: true, desc: desc });
-          logAction('!! accept rejected (Amazon busy, ' + ms + 'ms' + (overlapAtSend ? '' : ', nothing else waiting') + '): ' + desc + ' - ' + msg + ' - retrying');
         } else {
           // not a clear "full": try again (up to 3x). Counted as lost only if the VTO then fills up without us.
           const n = prevN + 1;
           setD(id, { res: 'rejected', n: n, b: prevB || 0, desc: desc });
-          if (n === 1) addError('accept rejected', desc, text);
-          // after 3 tries: keep trying every 1 s while it is open; log every 5th try only
-          if (n <= RETRY_MAX || n % 5 === 0) logAction('!! accept rejected (try ' + n + (n <= RETRY_MAX ? '/' + RETRY_MAX : '') + ', ' + ms + 'ms): ' + desc + ' - ' + msg + (n < RETRY_MAX ? ' - retrying' : ' - still trying every 1 s'));
         }
       }
     } catch (e) {
@@ -1311,7 +1303,6 @@
       const m = e && e.name === 'AbortError' ? 'timeout (result unknown)' : (e && e.message) || 'error';
       setD(id, { res: 'error', n: n, b: prevB || 0, desc: desc, timedOut: !!(e && e.name === 'AbortError') });
       if (n === 1) addError(e && e.name === 'AbortError' ? 'accept got no answer (timeout)' : 'accept network error', desc, m);
-      if (n <= RETRY_MAX || n % 5 === 0) logAction('!! network error (try ' + n + (n <= RETRY_MAX ? '/' + RETRY_MAX : '') + '): ' + m + (n < RETRY_MAX ? ' - retrying' : ' - still trying every 1 s'));
     } finally {
       clearTimeout(to);
       inFlight.delete(id); delete inFlightAt[id];
@@ -1381,8 +1372,6 @@
       ids.forEach(function (id) { if (id && !fa[id]) { fa[id] = Date.now(); ch = true; } });
       Object.keys(fa).forEach(function (k) { if (!ids.has(k)) { delete fa[k]; ch = true; } });
       if (ch) ls.set('vtoFoundAt', fa); }
-    // 4.51: an open VTO without an id can't be accepted directly (never seen so far): one log line so we know
-    if (noId.some(isOpen) && !ss.get('vtoNoIdLogged')) { ss.set('vtoNoIdLogged', '1'); logAction('!! open VTO without an id - cannot accept it directly'); }
     // remember VTOs we tried that the list now shows filled, so if one opens again it is accepted at once
     { const d = dstate(); let ch = false;
       all.forEach(function (o) { const st = d[getId(o)]; if (st && st.res !== 'ok' && !isOpen(o) && !st.closedSeen) { st.closedSeen = true; ch = true; } });
@@ -1520,8 +1509,8 @@
         ls.set('vtoNetShown', false);
       }
       if (!window.__hbT || lastPollOK - window.__hbT > 5000) { window.__hbT = lastPollOK; ls.set('vtoHeartbeat', lastPollOK); setShared('vtoHb', lastPollOK); }
-      if (window.__lastPollT && Date.now() - window.__lastPollT > 5000 && !nearSleep(Date.now())) {   // 4.29: not the gap from the Mac sleeping
-        logAction('check gap ' + Math.round((Date.now() - window.__lastPollT) / 1000) + 's');
+      if (window.__lastPollT && Date.now() - window.__lastPollT > 5000 && !nearSleep(Date.now())) {   // 4.29: not the gap from the Mac sleeping   // 4.77: Errors tab, not the log
+        addError('check gap', Math.round((Date.now() - window.__lastPollT) / 1000) + 's', '');
       }
       window.__lastPollT = Date.now();
       checks++;
@@ -2080,7 +2069,6 @@
     else if (last && last.kind === 'ok' && Date.now() - last.t < 30000) { status = 'VTO ACCEPTED'; bg = C_BAR_OK; }
     else if (!template) { status = 'WAITING FOR LIST REQUEST'; bg = C_WARN; }
     else if (age > 8 && !signedOutFlag) { status = 'CHECKS DELAYED'; bg = C_WARN; }
-    else if (document.visibilityState === 'hidden') { status = timerMode === 'worker' ? 'Watching (tab hidden - worker on)' : 'WATCHING (TAB HIDDEN - MAY SLOW)'; bg = timerMode === 'worker' ? '' : C_WARN; }
     else { status = 'Watching'; bg = ''; }
 
     box.__head.style.background = bg || C_BG;
@@ -2106,7 +2094,6 @@
     L.push({ live: true, fix: true, parts: [{ t: 'checks ', c: C_TIME }, { t: (template ? age.toFixed(1) + 's ago' : 'none yet') + ' | list ' + listCount + ' | open ' + openCount }] });   // 4.72: load count is in copy
     if (inBoost()) L.push({ t: inBurst() ? 'EXTRA FAST (:00 drop)' : 'FAST (:00 drop window)', c: C_ACCEPT });   // 4.47: own line, green
     if (!DIRECT_ACCEPT) L.push({ t: '!! mode: clicking only (direct accept off)', c: C_AMB });   // 4.26: shown only when not normal
-    if (timerMode !== 'worker') L.push({ t: '!! timers: normal (slow if tab hidden)', c: C_AMB });
     const sv = stayGet();
     if (sv) L.push({ fix: true, parts: [{ t: 'signed in ', c: C_TIME }, { t: dur(Date.now() - sv.since) + ' ago | reset ~' + new Date(sv.since + 36000000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }] });   // 4.72   // 4.68: gray label   // 4.51: Amazon's 10 h limit   // 4.46: just this, on its own line (stay-click counts are kept in copy only)
     const dayAgo = Date.now() - 86400000;   // 4.67: the last 24 h, not since midnight
@@ -2114,8 +2101,6 @@
     const nOk = res24.filter(function (x) { return x.kind === 'ok'; }).length, nMiss = res24.filter(function (x) { return x.kind === 'missed'; }).length;
     const nErr = ls.get('vtoErrors', []).filter(function (x) { return x.t > dayAgo; }).length;
     L.push({ fix: true, recent: [nOk, nMiss, nErr] });   // 4.72: icon counts (green check, gray x, amber warning)
-    if (!signedOutFlag && template && age > 8) L.push({ t: '!! CHECKS DELAYED - last good check ' + Math.round(age) + 's ago', c: C_AMB });
-    if (document.visibilityState === 'hidden' && timerMode !== 'worker') L.push({ t: '!! TAB HIDDEN - checks may slow down', c: C_AMB });
     if (lastError && age > 3) L.push({ t: 'check problem: ' + lastError, c: C_AMB });   // 4.72: amber
     const clearedAt = ls.get('vtoBoxClearedAt', 0);
     const errResetAt = ls.get('vtoErrReset', 0);
@@ -2344,7 +2329,6 @@
     let worker = null, workerSeen = Date.now(), workerTry = 0, workerStale = 0, workerLogAt = 0;
     function workerDown() {
       timerMode = 'normal';
-      if (Date.now() - workerLogAt > 600000) { workerLogAt = Date.now(); logAction('!! background worker stopped - restarting it'); }
     }
     function startWorker() {
       workerTry = Date.now(); workerStale = 0;
@@ -2486,7 +2470,6 @@
         setTimeout(function () { moPending = false; try { tick(); } catch (e) {} }, 0);
       }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open', 'disabled'] });   // also when a pop-up turns visible / a button turns clickable
     } catch (e) {}
-    logAction('Running (' + document.visibilityState + ', list request: ' + templateSrc + ')');
     startTimers();
     pollApi();
   }
