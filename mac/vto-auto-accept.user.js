@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VTO Auto Accept
 // @namespace    martin.vto
-// @version      4.77
+// @version      4.78
 // @updateURL    https://raw.githubusercontent.com/nauht0205/my-scripts/main/mac/vto-auto-accept.user.js
 // @downloadURL  https://raw.githubusercontent.com/nauht0205/my-scripts/main/mac/vto-auto-accept.user.js
 // @description  (Mac) Watches A to Z VTO in the background, accepts open VTO directly one at a time, night shift (8:30 PM-12:30 AM) first, then soonest date (fast checks, extra-fast :59:59-:00:05 and a :59:50 refresh for the 8 AM-2 PM :00 drops, reads the page's own list), never clicks to accept, alias auto sign-in, log out button, clear status box
@@ -1234,7 +1234,7 @@
       if (res.status === 401 || res.status === 403) {
         setD(id, { res: 'rejected' });
         signedOut('accept HTTP ' + res.status);
-        addError('accept failed', 'not logged in (HTTP ' + res.status + ')', '');
+        addError('accept blocked - signed out (HTTP ' + res.status + ')', '', '');
         return;
       }
       const text = await res.text();
@@ -1300,7 +1300,7 @@
       const n = prevN + 1;
       const m = e && e.name === 'AbortError' ? 'timeout (result unknown)' : (e && e.message) || 'error';
       setD(id, { res: 'error', n: n, b: prevB || 0, desc: desc, timedOut: !!(e && e.name === 'AbortError') });
-      if (n === 1) addError(e && e.name === 'AbortError' ? 'accept got no answer (timeout)' : 'accept network error', desc, m);
+      if (n === 1) addError('accept - no reply from Amazon', desc, m);
     } finally {
       clearTimeout(to);
       inFlight.delete(id); delete inFlightAt[id];
@@ -1383,7 +1383,7 @@
       ss.set('vtoSig', sig);
     } else if (sig !== prev) {
       ss.set('vtoSig', sig);
-      logAction('list changed - open VTOs now: ' + open.length + (needPage ? '' : ' (no refresh - direct accept handles it)'));
+      logAction('list changed - open VTOs now: ' + open.length);
       if (needPage) reload('open VTO list changed');
     }
 
@@ -1508,7 +1508,7 @@
       }
       if (!window.__hbT || lastPollOK - window.__hbT > 5000) { window.__hbT = lastPollOK; ls.set('vtoHeartbeat', lastPollOK); setShared('vtoHb', lastPollOK); }
       if (window.__lastPollT && Date.now() - window.__lastPollT > 5000 && !nearSleep(Date.now())) {   // 4.29: not the gap from the Mac sleeping   // 4.77: Errors tab, not the log
-        addError('check gap', Math.round((Date.now() - window.__lastPollT) / 1000) + 's', '');
+        addError('checks paused ' + Math.round((Date.now() - window.__lastPollT) / 1000) + 's', '', '');
       }
       window.__lastPollT = Date.now();
       checks++;
