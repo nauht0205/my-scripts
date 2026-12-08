@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VTO Auto Accept
 // @namespace    martin.vto
-// @version      4.78
+// @version      4.79
 // @updateURL    https://raw.githubusercontent.com/nauht0205/my-scripts/main/mac/vto-auto-accept.user.js
 // @downloadURL  https://raw.githubusercontent.com/nauht0205/my-scripts/main/mac/vto-auto-accept.user.js
 // @description  (Mac) Watches A to Z VTO in the background, accepts open VTO directly one at a time, night shift (8:30 PM-12:30 AM) first, then soonest date (fast checks, extra-fast :59:59-:00:05 and a :59:50 refresh for the 8 AM-2 PM :00 drops, reads the page's own list), never clicks to accept, alias auto sign-in, log out button, clear status box
@@ -270,7 +270,8 @@
   // 4.75 (Martin, 11/1): the rail sits on top of the box, as wide as the box, icons spread evenly; a card opens upward
   //   from it, as wide as the box. Everything else as in 4.72.
   // 4.76 (Martin, 11/1): slimmer rail (40 px tall, was 48); the bubbles sit inside it.
-  const VERSION = '4.76';
+  // Box version tracks the userscript @version automatically (GM_info works under @grant none); literal is a fallback.
+  const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.79';
   const EMPLOYEE_ID = '203782037';
   const API_URL = 'https://atoz-apps.amazon.work/apis/ScheduleManagementAssociateGateway/graphql?employeeId=' + EMPLOYEE_ID;
   const DIRECT_ACCEPT = true;      // send AcceptVto directly (skips the click chain)
